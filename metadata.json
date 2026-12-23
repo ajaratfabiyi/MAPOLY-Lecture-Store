@@ -1,0 +1,6 @@
+{
+  "name": "MAPOLY Lecture Store",
+  "description": "Official student portal for Moshood Abiola Polytechnic students to purchase department-specific lecture materials, download watermarked PDF copies, and access payment receipts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
