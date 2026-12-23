@@ -1,6 +1,7 @@
 import type {
   BadgeStatus,
   Department,
+  MaterialAssignment,
   MaterialType,
   StudentLevel,
   TransactionStatus,
@@ -64,6 +65,7 @@ export interface LecturerMaterialSummary {
   type: MaterialType;
   department_name: string;
   level: StudentLevel;
+  assignments?: MaterialAssignment[];
   price: number;
   copies_sold: number;
   total_sales: number;

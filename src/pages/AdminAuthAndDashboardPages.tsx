@@ -584,14 +584,22 @@ export function AdminDashboardPage({
 
         <div className="rounded-[12px] border border-[#DCE3DE] bg-white p-5">
           <div className="flex items-center justify-between text-[#5B6660]">
-            <span className="text-[13px] font-medium">Platform charge</span>
+            <span className="text-[13px] font-medium">Platform fees &amp; charge</span>
             <ShieldCheck className="h-4 w-4 text-[#0F5132]" aria-hidden="true" />
           </div>
           <p className="mt-2 text-[26px] font-bold text-[#0F5132] tabular-nums">
-            {loading ? '—' : formatNaira(totals?.platform_charge ?? 0)}
+            {loading
+              ? '—'
+              : formatNaira(
+                  (totals?.platform_fees_collected ?? 0) + (totals?.platform_charge ?? 0)
+                )}
           </p>
           <p className="mt-1 text-[13px] text-[#5B6660]">
-            Current rate: {loading ? '—' : `${data?.platform_charge_percent ?? 0}%`}
+            {loading
+              ? '—'
+              : `Checkout fee: ${formatNaira(data?.platform_fee_naira ?? 500)} · Deduction: ${
+                  data?.platform_charge_percent ?? 0
+                }%`}
           </p>
         </div>
 

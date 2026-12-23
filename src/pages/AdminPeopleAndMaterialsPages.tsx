@@ -1471,8 +1471,8 @@ export function AdminMaterialsPage({
                         {m.course_code} · {m.type} · {m.page_count} pages
                       </p>
                     </td>
-                    <td className="px-4 py-3.5">
-                      {m.department_name} · {m.level}
+                    <td className="px-4 py-3.5 text-[13px] text-[#17211C] max-w-[240px]">
+                      {m.cohort_summary}
                     </td>
                     <td className="px-4 py-3.5">{m.lecturer_name}</td>
                     <td className="px-4 py-3.5 font-semibold tabular-nums">
@@ -1516,7 +1516,7 @@ export function AdminMaterialsPage({
                   <StatusBadge status={m.active ? 'active' : 'inactive'} />
                 </div>
                 <p className="text-[13px] text-[#5B6660]">
-                  {m.department_name} · {m.level} · {m.lecturer_name}
+                  {m.cohort_summary} · {m.lecturer_name}
                 </p>
                 <p className="text-[14px] font-bold text-[#17211C] tabular-nums">
                   {formatNaira(m.price)} · {m.copies_sold} sold ({formatNaira(m.total_sales)})
@@ -1569,8 +1569,7 @@ export function AdminMaterialFormPage({
   const [courseCode, setCourseCode] = useState('');
   const [type, setType] = useState<MaterialType>('Note');
   const [lecturerId, setLecturerId] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [level, setLevel] = useState<StudentLevel>('ND1');
+  const [selectedAssignments, setSelectedAssignments] = useState<Record<number, StudentLevel[]>>({});
   const [price, setPrice] = useState('');
   const [description, setDescription] = useState('');
   const [fileName, setFileName] = useState('');
@@ -1599,21 +1598,71 @@ export function AdminMaterialFormPage({
           setCourseCode(res.material.course_code);
           setType(res.material.type);
           setLecturerId(String(res.material.lecturer_id));
-          setDepartmentId(String(res.material.department_id));
-          setLevel(res.material.level);
+          const map: Record<number, StudentLevel[]> = {};
+          if (res.material.assignments && res.material.assignments.length > 0) {
+            for (const a of res.material.assignments) {
+              map[a.department_id] = [...a.levels];
+            }
+          } else {
+            map[res.material.department_id] = [res.material.level];
+          }
+          setSelectedAssignments(map);
           setPrice(String(res.material.price));
           setDescription(res.material.description);
           setFileName(res.material.file_name);
           setPageCount(res.material.page_count);
           setActive(res.material.active);
         } else {
-          if (res.departments[0]) setDepartmentId(String(res.departments[0].id));
+          if (res.departments[0]) {
+            setSelectedAssignments({ [res.departments[0].id]: ['ND1'] });
+          }
           if (res.lecturers[0]) setLecturerId(String(res.lecturers[0].id));
         }
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load form data.'))
       .finally(() => setLoading(false));
   }, [isEdit, materialId]);
+
+  function toggleDepartment(deptId: number) {
+    setFieldErrors((prev) => ({ ...prev, assignments: '' }));
+    setSelectedAssignments((prev) => {
+      const next = { ...prev };
+      if (next[deptId]) {
+        delete next[deptId];
+      } else {
+        next[deptId] = ['ND1'];
+      }
+      return next;
+    });
+  }
+
+  function toggleLevelForDept(deptId: number, lvl: StudentLevel) {
+    setFieldErrors((prev) => ({ ...prev, assignments: '' }));
+    setSelectedAssignments((prev) => {
+      const current = prev[deptId] || [];
+      const exists = current.includes(lvl);
+      const updated = exists ? current.filter((x) => x !== lvl) : LEVELS.filter((x) => x === lvl || current.includes(x));
+      if (updated.length === 0) {
+        const next = { ...prev };
+        delete next[deptId];
+        return next;
+      }
+      return { ...prev, [deptId]: updated };
+    });
+  }
+
+  function toggleAllLevelsForDept(deptId: number) {
+    setFieldErrors((prev) => ({ ...prev, assignments: '' }));
+    setSelectedAssignments((prev) => {
+      const current = prev[deptId] || [];
+      if (current.length === LEVELS.length) {
+        const next = { ...prev };
+        delete next[deptId];
+        return next;
+      }
+      return { ...prev, [deptId]: [...LEVELS] };
+    });
+  }
 
   async function handlePdfChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -1643,14 +1692,27 @@ export function AdminMaterialFormPage({
     setSaving(true);
     setError('');
     setFieldErrors({});
+    const assignmentsPayload = Object.entries(selectedAssignments)
+      .filter(([, lvls]) => lvls.length > 0)
+      .map(([deptId, lvls]) => ({
+        department_id: Number(deptId),
+        levels: lvls,
+      }));
+
+    if (assignmentsPayload.length === 0) {
+      setSaving(false);
+      setFieldErrors({ assignments: 'Select at least one department and level.' });
+      setError('Please select at least one department and level for this material.');
+      return;
+    }
+
     try {
       const payload = {
         title,
         course_code: courseCode,
         type,
         lecturer_id: Number(lecturerId),
-        department_id: Number(departmentId),
-        level,
+        assignments: assignmentsPayload,
         price: Number(price),
         description,
         file_name: fileName,
@@ -1767,19 +1829,6 @@ export function AdminMaterialFormPage({
             }))}
             error={fieldErrors.lecturer_id}
           />
-          <SelectField
-            label="Department"
-            value={departmentId}
-            onChange={(e) => setDepartmentId(e.target.value)}
-            options={departments.map((d) => ({ value: String(d.id), label: d.name }))}
-            error={fieldErrors.department_id}
-          />
-          <SelectField
-            label="Level"
-            value={level}
-            onChange={(e) => setLevel(e.target.value as StudentLevel)}
-            options={LEVELS.map((l) => ({ value: l, label: l }))}
-          />
           <InputField
             label="Price (₦)"
             type="number"
@@ -1791,6 +1840,83 @@ export function AdminMaterialFormPage({
             error={fieldErrors.price}
             required
           />
+
+          {/* Multi-department & per-department level selector */}
+          <div className="sm:col-span-2 space-y-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <label className="text-[13px] font-semibold text-[#17211C]">
+                Target departments &amp; levels
+              </label>
+              <span className="text-[12px] text-[#5B6660]">
+                {Object.keys(selectedAssignments).length} department
+                {Object.keys(selectedAssignments).length === 1 ? '' : 's'} selected
+              </span>
+            </div>
+            <p className="text-[13px] text-[#5B6660]">
+              Choose one or more departments, then pick the exact level(s) for each selected
+              department.
+            </p>
+            <div className="divide-y divide-[#DCE3DE] rounded-[10px] border border-[#DCE3DE] bg-[#F6F8F6]/60">
+              {departments.map((dept) => {
+                const chosenLevels = selectedAssignments[dept.id] || [];
+                const isSelected = chosenLevels.length > 0;
+                return (
+                  <div
+                    key={dept.id}
+                    className={`flex flex-col gap-3 p-3.5 transition-colors sm:flex-row sm:items-center sm:justify-between ${
+                      isSelected ? 'bg-white' : ''
+                    }`}
+                  >
+                    <label className="flex min-h-[36px] cursor-pointer items-center gap-2.5 text-[14px] font-medium text-[#17211C]">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleDepartment(dept.id)}
+                        className="h-4 w-4 rounded border-[#DCE3DE] accent-[#0F5132]"
+                      />
+                      <span>
+                        {dept.name}{' '}
+                        <span className="text-[12px] font-normal text-[#5B6660]">({dept.code})</span>
+                      </span>
+                    </label>
+
+                    {isSelected && (
+                      <div className="flex flex-wrap items-center gap-1.5 pl-6 sm:justify-end sm:pl-0">
+                        {LEVELS.map((lvl) => {
+                          const activeLvl = chosenLevels.includes(lvl);
+                          return (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => toggleLevelForDept(dept.id, lvl)}
+                              aria-pressed={activeLvl}
+                              className={`min-h-[36px] min-w-[56px] rounded-[8px] border px-2.5 text-[12px] font-semibold transition-colors cursor-pointer ${
+                                activeLvl
+                                  ? 'border-[#0F5132] bg-[#0F5132] text-white'
+                                  : 'border-[#DCE3DE] bg-white text-[#5B6660] hover:border-[#0F5132]/50'
+                              }`}
+                            >
+                              {lvl}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => toggleAllLevelsForDept(dept.id)}
+                          className="min-h-[36px] rounded-[8px] px-2 text-[12px] font-semibold text-[#0F5132] hover:bg-[#F0F5F2] cursor-pointer"
+                        >
+                          {chosenLevels.length === LEVELS.length ? 'Clear' : 'All'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            {fieldErrors.assignments && (
+              <p className="text-[13px] font-medium text-[#B42318]">{fieldErrors.assignments}</p>
+            )}
+          </div>
           <div className="sm:col-span-2 flex flex-col gap-1.5">
             <label htmlFor="mat-desc" className="text-[13px] font-medium text-[#17211C]">
               Description (optional)

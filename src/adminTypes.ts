@@ -1,5 +1,5 @@
 import type { MonthlyMetricPoint, PieSlicePoint } from './lecturerTypes';
-import type { Department, MaterialType, Student, StudentLevel, TransactionStatus, WithdrawalStatus } from './types';
+import type { Department, MaterialAssignment, MaterialType, Student, StudentLevel, TransactionStatus, WithdrawalStatus } from './types';
 
 export interface AdminUser {
   id: number;
@@ -130,6 +130,8 @@ export interface AdminMaterialItem {
   department_id: number;
   department_name: string;
   level: StudentLevel;
+  assignments: MaterialAssignment[];
+  cohort_summary: string;
   price: number;
   page_count: number;
   description: string;
@@ -167,6 +169,7 @@ export interface AdminDashboardData {
   totals: {
     total_sales: number;
     platform_charge: number;
+    platform_fees_collected?: number;
     lecturers_earnings: number;
     total_paid_out: number;
     pending_withdrawals_amount: number;
@@ -178,6 +181,7 @@ export interface AdminDashboardData {
     copies_sold: number;
   };
   platform_charge_percent: number;
+  platform_fee_naira?: number;
   sales_last_12_months: MonthlyMetricPoint[];
   sales_by_department: PieSlicePoint[];
   sales_by_type: PieSlicePoint[];

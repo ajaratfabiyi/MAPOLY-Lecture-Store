@@ -32,6 +32,13 @@ export interface Student {
   created_at: string;
 }
 
+export interface MaterialAssignment {
+  department_id: number;
+  department_name: string;
+  department_code?: string;
+  levels: StudentLevel[];
+}
+
 export interface MaterialItem {
   id: number;
   title: string;
@@ -39,6 +46,7 @@ export interface MaterialItem {
   type: MaterialType;
   department_name: string;
   level: StudentLevel;
+  assignments?: MaterialAssignment[];
   lecturer_name: string;
   price: number;
   page_count: number;
@@ -74,6 +82,9 @@ export interface TransactionRecord {
   reference: string;
   receipt_no: string | null;
   amount: number;
+  material_amount?: number;
+  platform_fee?: number;
+  transaction_fee?: number;
   status: TransactionStatus;
   gateway_channel: string;
   created_at: string;
@@ -89,6 +100,9 @@ export interface ReceiptRecord {
   receipt_no: string;
   reference: string;
   amount: number;
+  material_amount?: number;
+  platform_fee?: number;
+  transaction_fee?: number;
   status: TransactionStatus;
   gateway_channel: string;
   created_at: string;

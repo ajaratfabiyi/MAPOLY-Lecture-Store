@@ -14,7 +14,7 @@ import type {
   AuditLogRecord,
 } from './adminTypes';
 import type { PieSlicePoint } from './lecturerTypes';
-import type { Department, MaterialType, StudentLevel, TransactionStatus, WithdrawalStatus } from './types';
+import type { Department, MaterialAssignment, MaterialType, StudentLevel, TransactionStatus, WithdrawalStatus } from './types';
 
 const ADMIN_STORAGE_KEY = 'mapoly_admin_store_v1';
 const STUDENT_STORAGE_KEY = 'mapoly_dummy_store_v2';
@@ -42,6 +42,7 @@ interface AdminStoreState {
   lastActivityAt: number | null;
   otps: MockAdminOtp[];
   platform_charge_percent: number;
+  platform_fee_naira?: number;
   notifications: AdminNotification[];
   audit_logs: AuditLogRecord[];
   material_files: Record<number, { file_name: string; updated_at: string }>;
@@ -76,6 +77,7 @@ interface RawStudentMaterial {
   department_id: number;
   department_name: string;
   level: StudentLevel;
+  assignments?: MaterialAssignment[];
   lecturer_name: string;
   price: number;
   page_count: number;
@@ -104,6 +106,9 @@ interface RawStudentStore {
     student_id: number;
     material_id: number;
     amount: number;
+    material_amount?: number;
+    platform_fee?: number;
+    transaction_fee?: number;
     reference: string;
     receipt_no: string | null;
     status: TransactionStatus;
@@ -152,6 +157,7 @@ interface RawLecturerMaterial {
   type: MaterialType;
   department_name: string;
   level: StudentLevel;
+  assignments?: MaterialAssignment[];
   price: number;
   active: boolean;
 }
@@ -224,6 +230,7 @@ function createSeedAdminState(): AdminStoreState {
     lastActivityAt: null,
     otps: [],
     platform_charge_percent: 0,
+    platform_fee_naira: 500,
     notifications: [],
     audit_logs: [
       {
@@ -479,6 +486,34 @@ function resolveMaterialMeta(
   const active = sm?.active !== undefined ? sm.active : lm?.active !== undefined ? lm.active : true;
   const fallbackDate = new Date().toISOString();
 
+  const rawAssignments =
+    (sm?.assignments && sm.assignments.length > 0 && sm.assignments) ||
+    (lm?.assignments && lm.assignments.length > 0 && lm.assignments) ||
+    null;
+
+  const assignments: MaterialAssignment[] = rawAssignments
+    ? rawAssignments.map((a) => {
+        const d = studentStore.departments.find((dept) => dept.id === a.department_id);
+        return {
+          department_id: a.department_id,
+          department_name: d?.name || a.department_name,
+          department_code: d?.code || a.department_code,
+          levels: a.levels,
+        };
+      })
+    : [
+        {
+          department_id: sm?.department_id || matchedDept?.id || 0,
+          department_name: sm?.department_name || lm?.department_name || matchedDept?.name || '—',
+          department_code: matchedDept?.code,
+          levels: [sm?.level || lm?.level || 'ND1'],
+        },
+      ];
+
+  const cohortSummary = assignments
+    .map((a) => `${a.department_code || a.department_name} (${a.levels.join(', ')})`)
+    .join(' · ');
+
   return {
     id: matId,
     title: sm?.title || lm?.title || 'Untitled Material',
@@ -486,9 +521,11 @@ function resolveMaterialMeta(
     type: sm?.type || lm?.type || 'Note',
     lecturer_id: lm?.lecturer_id || matchedLect?.id || 0,
     lecturer_name: sm?.lecturer_name || matchedLect?.full_name || 'Unassigned',
-    department_id: sm?.department_id || matchedDept?.id || 0,
-    department_name: sm?.department_name || lm?.department_name || matchedDept?.name || '—',
-    level: sm?.level || lm?.level || 'ND1',
+    department_id: assignments[0]?.department_id || sm?.department_id || matchedDept?.id || 0,
+    department_name: assignments[0]?.department_name || sm?.department_name || lm?.department_name || matchedDept?.name || '—',
+    level: assignments[0]?.levels[0] || sm?.level || lm?.level || 'ND1',
+    assignments,
+    cohort_summary: cohortSummary,
     price: sm?.price ?? lm?.price ?? 0,
     page_count: sm?.page_count ?? 0,
     description: sm?.description || '',
@@ -501,6 +538,54 @@ function resolveMaterialMeta(
     created_at: sm?.created_at || fallbackDate,
     updated_at: fileMeta?.updated_at || sm?.updated_at || fallbackDate,
   };
+}
+
+function normalizeIncomingAssignments(
+  rawAssignments: unknown,
+  fallbackDeptId: unknown,
+  fallbackLevel: unknown,
+  departments: Department[]
+): MaterialAssignment[] {
+  const validLevels: StudentLevel[] = ['ND1', 'ND2', 'HND1', 'HND2'];
+  if (Array.isArray(rawAssignments) && rawAssignments.length > 0) {
+    const out: MaterialAssignment[] = [];
+    for (const item of rawAssignments) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as { department_id?: unknown; levels?: unknown };
+      const dept = departments.find((d) => d.id === Number(rec.department_id));
+      if (!dept) continue;
+      const lvls = Array.isArray(rec.levels)
+        ? validLevels.filter((lvl) =>
+            rec.levels instanceof Array &&
+            rec.levels.map((x) => String(x).toUpperCase()).includes(lvl)
+          )
+        : [];
+      if (lvls.length === 0) continue;
+      if (!out.some((x) => x.department_id === dept.id)) {
+        out.push({
+          department_id: dept.id,
+          department_name: dept.name,
+          department_code: dept.code,
+          levels: lvls,
+        });
+      }
+    }
+    return out;
+  }
+
+  const dept = departments.find((d) => d.id === Number(fallbackDeptId));
+  const lvl = String(fallbackLevel || '').toUpperCase() as StudentLevel;
+  if (dept && validLevels.includes(lvl)) {
+    return [
+      {
+        department_id: dept.id,
+        department_name: dept.name,
+        department_code: dept.code,
+        levels: [lvl],
+      },
+    ];
+  }
+  return [];
 }
 
 function getAllMaterialIds(studentStore: RawStudentStore, lectStore: RawLecturerStore): number[] {
@@ -744,6 +829,9 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
 
     const total_sales = lectStore.earnings.reduce((s, e) => s + e.gross, 0);
     const platform_charge = lectStore.earnings.reduce((s, e) => s + e.charge, 0);
+    const platform_fees_collected = studentStore.transactions
+      .filter((t) => t.status === 'successful')
+      .reduce((s, t) => s + (t.platform_fee || 0), 0);
     const lecturers_earnings = lectStore.earnings.reduce((s, e) => s + e.net, 0);
     const total_paid_out = lectStore.withdrawals
       .filter((w) => w.status === 'paid')
@@ -812,6 +900,7 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
       totals: {
         total_sales,
         platform_charge,
+        platform_fees_collected,
         lecturers_earnings,
         total_paid_out,
         pending_withdrawals_amount,
@@ -823,6 +912,7 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
         copies_sold: lectStore.earnings.length,
       },
       platform_charge_percent: state.platform_charge_percent,
+      platform_fee_naira: state.platform_fee_naira ?? 500,
       sales_last_12_months,
       sales_by_department,
       sales_by_type,
@@ -1250,8 +1340,22 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
       .map((id) => resolveMaterialMeta(id, studentStore, lectStore, state))
       .filter((m): m is AdminMaterialItem => Boolean(m))
       .filter((m) => {
-        if (deptFilter && String(m.department_id) !== deptFilter) return false;
-        if (levelFilter && m.level !== levelFilter) return false;
+        if (
+          deptFilter &&
+          !m.assignments.some((a) => String(a.department_id) === deptFilter)
+        ) {
+          return false;
+        }
+        if (levelFilter) {
+          const matchesPair = deptFilter
+            ? m.assignments.some(
+                (a) =>
+                  String(a.department_id) === deptFilter &&
+                  a.levels.includes(levelFilter as StudentLevel)
+              )
+            : m.assignments.some((a) => a.levels.includes(levelFilter as StudentLevel));
+          if (!matchesPair) return false;
+        }
         if (typeFilter && m.type !== typeFilter) return false;
         if (statusFilter === 'active' && !m.active) return false;
         if (statusFilter === 'inactive' && m.active) return false;
@@ -1259,7 +1363,8 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
           return (
             m.title.toLowerCase().includes(q) ||
             m.course_code.toLowerCase().includes(q) ||
-            m.lecturer_name.toLowerCase().includes(q)
+            m.lecturer_name.toLowerCase().includes(q) ||
+            m.cohort_summary.toLowerCase().includes(q)
           );
         }
         return true;
@@ -1276,22 +1381,27 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
     const courseCode = String(body.course_code || '').trim().toUpperCase();
     const type = String(body.type || '') as MaterialType;
     const lecturerId = Number(body.lecturer_id);
-    const deptId = Number(body.department_id);
-    const level = String(body.level || '').toUpperCase() as StudentLevel;
     const price = Number(body.price);
     const description = String(body.description || '').trim();
     const fileName = String(body.file_name || '').trim();
     const pageCount = Math.max(1, Number(body.page_count) || 1);
 
+    const assignments = normalizeIncomingAssignments(
+      body.assignments,
+      body.department_id,
+      body.level,
+      studentStore.departments
+    );
+    const primary = assignments[0];
     const lect = lectStore.lecturers.find((l) => l.id === lecturerId);
-    const dept = studentStore.departments.find((d) => d.id === deptId);
     const errs: Record<string, string> = {};
     if (!title) errs.title = 'Title is required.';
     if (!courseCode) errs.course_code = 'Course code is required.';
     if (!['Note', 'Textbook', 'Workbook', 'Manual'].includes(type)) errs.type = 'Select a material type.';
     if (!lect) errs.lecturer_id = 'Select a lecturer.';
-    if (!dept) errs.department_id = 'Select a department.';
-    if (!['ND1', 'ND2', 'HND1', 'HND2'].includes(level)) errs.level = 'Select a level.';
+    if (assignments.length === 0) {
+      errs.assignments = 'Select at least one department and at least one level for it.';
+    }
     if (!Number.isFinite(price) || price <= 0) errs.price = 'Price must be greater than ₦0.';
     if (!fileName || !fileName.toLowerCase().endsWith('.pdf')) errs.file = 'Upload a valid PDF file.';
     if (Object.keys(errs).length > 0) throw makeError('Please fix highlighted fields.', 400, errs);
@@ -1305,9 +1415,10 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
       title,
       course_code: courseCode,
       type,
-      department_id: dept!.id,
-      department_name: dept!.name,
-      level,
+      department_id: primary.department_id,
+      department_name: primary.department_name,
+      level: primary.levels[0],
+      assignments,
       lecturer_name: lect!.full_name,
       price: Math.round(price),
       page_count: pageCount,
@@ -1322,18 +1433,30 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
       title,
       course_code: courseCode,
       type,
-      department_name: dept!.name,
-      level,
+      department_name: primary.department_name,
+      level: primary.levels[0],
+      assignments,
       price: Math.round(price),
       active: true,
     });
     state.material_files[nextId] = { file_name: fileName, updated_at: now };
 
+    const cohortLog = assignments
+      .map((a) => `${a.department_code || a.department_name}(${a.levels.join(',')})`)
+      .join('+');
+
     saveStudentStore(studentStore);
     saveLecturerStore(lectStore);
-    addAuditLog(state, admin, 'material_created', `material:${nextId}`, '—', `${courseCode} ${title} (₦${Math.round(price)})`);
+    addAuditLog(
+      state,
+      admin,
+      'material_created',
+      `material:${nextId}`,
+      '—',
+      `${courseCode} ${title} (₦${Math.round(price)}) [${cohortLog}]`
+    );
     saveAdminState(state);
-    return { ok: true, id: nextId, message: 'Material added and published to assigned students.' } as T;
+    return { ok: true, id: nextId, message: 'Material added and published to all selected departments and levels.' } as T;
   }
 
   const matMatch = pathname.match(/^\/admin\/materials\/(\d+)$/);
@@ -1370,20 +1493,24 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
     const courseCode = String(body.course_code ?? current.course_code).trim().toUpperCase();
     const type = String(body.type ?? current.type) as MaterialType;
     const lecturerId = Number(body.lecturer_id ?? current.lecturer_id);
-    const deptId = Number(body.department_id ?? current.department_id);
-    const level = String(body.level ?? current.level).toUpperCase() as StudentLevel;
     const price = Number(body.price ?? current.price);
     const description = String(body.description ?? current.description).trim();
     const fileName = body.file_name ? String(body.file_name).trim() : current.file_name;
     const pageCount = body.page_count ? Math.max(1, Number(body.page_count)) : current.page_count;
 
+    const assignments = body.assignments
+      ? normalizeIncomingAssignments(body.assignments, body.department_id, body.level, studentStore.departments)
+      : current.assignments;
+    const primary = assignments[0];
+
     const lect = lectStore.lecturers.find((l) => l.id === lecturerId);
-    const dept = studentStore.departments.find((d) => d.id === deptId);
     const errs: Record<string, string> = {};
     if (!title) errs.title = 'Title is required.';
     if (!courseCode) errs.course_code = 'Course code is required.';
     if (!lect) errs.lecturer_id = 'Select a lecturer.';
-    if (!dept) errs.department_id = 'Select a department.';
+    if (assignments.length === 0) {
+      errs.assignments = 'Select at least one department and at least one level for it.';
+    }
     if (!Number.isFinite(price) || price <= 0) errs.price = 'Price must be greater than ₦0.';
     if (body.file_name && !fileName.toLowerCase().endsWith('.pdf')) errs.file = 'File must be a PDF.';
     if (Object.keys(errs).length > 0) throw makeError('Please fix highlighted fields.', 400, errs);
@@ -1395,9 +1522,10 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
         title,
         course_code: courseCode,
         type,
-        department_id: dept!.id,
-        department_name: dept!.name,
-        level,
+        department_id: primary.department_id,
+        department_name: primary.department_name,
+        level: primary.levels[0],
+        assignments,
         lecturer_name: lect!.full_name,
         price: Math.round(price),
         page_count: pageCount,
@@ -1410,9 +1538,10 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
         title,
         course_code: courseCode,
         type,
-        department_id: dept!.id,
-        department_name: dept!.name,
-        level,
+        department_id: primary.department_id,
+        department_name: primary.department_name,
+        level: primary.levels[0],
+        assignments,
         lecturer_name: lect!.full_name,
         price: Math.round(price),
         page_count: pageCount,
@@ -1430,8 +1559,9 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
         title,
         course_code: courseCode,
         type,
-        department_name: dept!.name,
-        level,
+        department_name: primary.department_name,
+        level: primary.levels[0],
+        assignments,
         price: Math.round(price),
       });
     } else {
@@ -1441,8 +1571,9 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
         title,
         course_code: courseCode,
         type,
-        department_name: dept!.name,
-        level,
+        department_name: primary.department_name,
+        level: primary.levels[0],
+        assignments,
         price: Math.round(price),
         active: current.active,
       });
@@ -1451,13 +1582,16 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
     state.material_files[id] = { file_name: fileName, updated_at: now };
     saveStudentStore(studentStore);
     saveLecturerStore(lectStore);
+    const cohortLog = assignments
+      .map((a) => `${a.department_code || a.department_name}(${a.levels.join(',')})`)
+      .join('+');
     addAuditLog(
       state,
       admin,
       current.price !== Math.round(price) ? 'material_price_changed' : 'material_updated',
       `material:${id}`,
-      `${current.course_code} ₦${current.price}`,
-      `${courseCode} ₦${Math.round(price)}`
+      `${current.course_code} ₦${current.price} [${current.cohort_summary}]`,
+      `${courseCode} ₦${Math.round(price)} [${cohortLog}]`
     );
     saveAdminState(state);
     return { ok: true, message: 'Material changes saved.' } as T;
@@ -1563,8 +1697,12 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
     const filteredEarnings = lectStore.earnings.filter((e) => {
       if (!inDateRange(e.created_at)) return false;
       const m = allMats.find((item) => item.id === e.material_id);
-      if (deptFilter && String(m?.department_id) !== deptFilter) return false;
-      if (levelFilter && m?.level !== levelFilter) return false;
+      if (deptFilter && (!m || !m.assignments.some((a) => String(a.department_id) === deptFilter))) {
+        return false;
+      }
+      if (levelFilter && (!m || !m.assignments.some((a) => a.levels.includes(levelFilter as StudentLevel)))) {
+        return false;
+      }
       return true;
     });
 
@@ -1607,8 +1745,12 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
 
     const materials = allMats
       .filter((m) => {
-        if (deptFilter && String(m.department_id) !== deptFilter) return false;
-        if (levelFilter && m.level !== levelFilter) return false;
+        if (deptFilter && !m.assignments.some((a) => String(a.department_id) === deptFilter)) {
+          return false;
+        }
+        if (levelFilter && !m.assignments.some((a) => a.levels.includes(levelFilter as StudentLevel))) {
+          return false;
+        }
         return true;
       })
       .map((m) => {
@@ -1618,7 +1760,7 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
           title: m.title,
           course_code: m.course_code,
           type: m.type,
-          department_name: m.department_name,
+          department_name: m.cohort_summary,
           level: m.level,
           lecturer_name: m.lecturer_name,
           copies_sold: me.length,
@@ -1766,25 +1908,50 @@ export async function adminMockRequest<T>(path: string, options: RequestInit = {
   if (pathname === '/admin/settings' && method === 'GET') {
     return {
       platform_charge_percent: state.platform_charge_percent,
+      platform_fee_naira: state.platform_fee_naira ?? 500,
       audit_logs: state.audit_logs.slice(0, 60),
     } as T;
   }
 
   if (pathname === '/admin/settings' && method === 'PUT') {
-    const pct = Number(body.platform_charge_percent);
+    const pct =
+      body.platform_charge_percent !== undefined
+        ? Number(body.platform_charge_percent)
+        : state.platform_charge_percent;
+    const fee =
+      body.platform_fee_naira !== undefined
+        ? Number(body.platform_fee_naira)
+        : state.platform_fee_naira ?? 500;
+
+    const errs: Record<string, string> = {};
     if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
-      throw makeError('Platform charge must be between 0% and 50%.', 400, {
-        platform_charge_percent: 'Enter a number between 0 and 50.',
-      });
+      errs.platform_charge_percent = 'Enter a number between 0 and 50.';
     }
+    if (!Number.isFinite(fee) || fee < 0 || fee > 10000) {
+      errs.platform_fee_naira = 'Enter a fee between ₦0 and ₦10,000.';
+    }
+    if (Object.keys(errs).length > 0) {
+      throw makeError('Please fix highlighted fields.', 400, errs);
+    }
+
     const oldPct = state.platform_charge_percent;
+    const oldFee = state.platform_fee_naira ?? 500;
     state.platform_charge_percent = Math.round(pct * 100) / 100;
-    addAuditLog(state, admin, 'platform_charge_updated', 'settings', `${oldPct}%`, `${state.platform_charge_percent}%`);
+    state.platform_fee_naira = Math.round(fee);
+    addAuditLog(
+      state,
+      admin,
+      'settings_fees_updated',
+      'settings',
+      `fee=₦${oldFee}, charge=${oldPct}%`,
+      `fee=₦${state.platform_fee_naira}, charge=${state.platform_charge_percent}%`
+    );
     saveAdminState(state);
     return {
       ok: true,
       platform_charge_percent: state.platform_charge_percent,
-      message: 'Platform charge updated. Applies to new sales only.',
+      platform_fee_naira: state.platform_fee_naira,
+      message: 'Fee settings updated. Applies to new purchases only.',
     } as T;
   }
 

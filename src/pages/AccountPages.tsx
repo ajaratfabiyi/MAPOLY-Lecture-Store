@@ -473,6 +473,30 @@ export function ReceiptPage({
                 <span className="shrink-0 text-[#5B6660]">Payment channel</span>
                 <span className="font-medium text-[#17211C] sm:text-right">{receipt.gateway_channel}</span>
               </div>
+              {typeof receipt.material_amount === 'number' && (
+                <div className="flex items-center justify-between gap-4 py-2.5 text-[14px]">
+                  <span className="text-[#5B6660]">Material price</span>
+                  <span className="font-medium text-[#17211C] tabular-nums">
+                    {formatNaira(receipt.material_amount)}
+                  </span>
+                </div>
+              )}
+              {typeof receipt.platform_fee === 'number' && receipt.platform_fee > 0 && (
+                <div className="flex items-center justify-between gap-4 py-2.5 text-[14px]">
+                  <span className="text-[#5B6660]">Platform fee</span>
+                  <span className="font-medium text-[#17211C] tabular-nums">
+                    {formatNaira(receipt.platform_fee)}
+                  </span>
+                </div>
+              )}
+              {typeof receipt.transaction_fee === 'number' && receipt.transaction_fee > 0 && (
+                <div className="flex items-center justify-between gap-4 py-2.5 text-[14px]">
+                  <span className="text-[#5B6660]">Transaction fee</span>
+                  <span className="font-medium text-[#17211C] tabular-nums">
+                    {formatNaira(receipt.transaction_fee)}
+                  </span>
+                </div>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2 py-4">
                 <span className="text-[16px] font-semibold text-[#17211C]">Amount paid</span>
                 <span className="text-[20px] sm:text-[22px] font-bold text-[#0F5132] tabular-nums">
@@ -483,7 +507,7 @@ export function ReceiptPage({
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-[13px] text-[#5B6660]">
-                Receipt PDF downloads are unlimited.
+                Receipt PDF downloads are unlimited. All payments are final and non-refundable.
               </p>
               <Button variant="primary" loading={downloading} onClick={handleDownloadPdf}>
                 <Download className="h-4 w-4" aria-hidden="true" />

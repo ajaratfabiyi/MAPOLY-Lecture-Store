@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ApiError, apiRequest, formatDate, formatNaira } from '../api';
+import { calculateCheckoutFees } from '../fees';
 import { IS_PAYSTACK_TEST_MODE, openPaystackPopup } from '../paystack';
 import type {
   HomeData,
@@ -435,7 +436,12 @@ export function MaterialDetailsPage({
                   {material.title}
                 </h1>
                 <p className="mt-2 text-[15px] text-[#5B6660]">
-                  {material.department_name} · {material.level} · {material.page_count} pages
+                  {material.assignments && material.assignments.length > 0
+                    ? material.assignments
+                        .map((a) => `${a.department_name} (${a.levels.join(', ')})`)
+                        .join(' · ')
+                    : `${material.department_name} · ${material.level}`}{' '}
+                  · {material.page_count} pages
                 </p>
               </div>
 
@@ -481,6 +487,9 @@ export function MaterialDetailsPage({
                   <li>Personal PDF watermarked with your name and matric number</li>
                   <li>3 secure downloads included</li>
                   <li>Official PDF receipt available anytime</li>
+                  <li className="font-medium text-[#9A5B00]">
+                    All payments are final (no refunds) — check details carefully
+                  </li>
                 </ul>
               </div>
 
@@ -513,6 +522,9 @@ interface InitiatedTx {
   id: number;
   reference: string;
   amount: number;
+  material_amount?: number;
+  platform_fee?: number;
+  transaction_fee?: number;
   status: TransactionStatus;
   gateway_channel: string;
   material_id: number;
@@ -546,6 +558,7 @@ export function CheckoutPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [paystackNote, setPaystackNote] = useState('');
+  const [acceptedNoRefund, setAcceptedNoRefund] = useState(false);
 
   // If arriving from Transactions to check a Pending transaction
   useEffect(() => {
@@ -753,22 +766,74 @@ export function CheckoutPage({
             </div>
           </div>
 
-          <div className="flex items-center justify-between border-t border-[#DCE3DE] pt-5">
-            <span className="text-[16px] font-medium text-[#5B6660]">Total due</span>
-            <span className="text-[24px] font-bold text-[#17211C] tabular-nums">
-              {formatNaira(material.price)}
-            </span>
-          </div>
+          {(() => {
+            const fees = calculateCheckoutFees(material.price);
+            return (
+              <>
+                <div className="divide-y divide-[#DCE3DE] rounded-[8px] border border-[#DCE3DE] bg-[#F6F8F6] px-4 text-[14px]">
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-[#5B6660]">Material price</span>
+                    <span className="font-medium text-[#17211C] tabular-nums">
+                      {formatNaira(fees.material_amount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-[#5B6660]">Platform fee</span>
+                    <span className="font-medium text-[#17211C] tabular-nums">
+                      {formatNaira(fees.platform_fee)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2.5">
+                    <span className="text-[#5B6660]">Transaction fee (Paystack)</span>
+                    <span className="font-medium text-[#17211C] tabular-nums">
+                      {formatNaira(fees.transaction_fee)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-3.5">
+                    <span className="text-[16px] font-semibold text-[#17211C]">Total due</span>
+                    <span className="text-[22px] font-bold text-[#0F5132] tabular-nums">
+                      {formatNaira(fees.total_amount)}
+                    </span>
+                  </div>
+                </div>
 
-          <p className="flex items-center gap-2 text-[13px] text-[#5B6660]">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[#0F5132]" aria-hidden="true" />
-            Secured by Paystack{IS_PAYSTACK_TEST_MODE ? ' (Test Mode)' : ''}. Price is verified on
-            the server and no card details are stored on this portal.
-          </p>
+                <div className="rounded-[8px] border border-[#F2A900]/50 bg-[#FFFBEB] p-3.5 text-[13px] text-[#17211C] space-y-2">
+                  <p className="font-semibold text-[#9A5B00]">
+                    No refunds — please check carefully before paying
+                  </p>
+                  <label className="flex cursor-pointer items-start gap-2.5 text-[#5B6660]">
+                    <input
+                      type="checkbox"
+                      checked={acceptedNoRefund}
+                      onChange={(e) => setAcceptedNoRefund(e.target.checked)}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#DCE3DE] accent-[#0F5132]"
+                    />
+                    <span>
+                      I have checked the course code ({material.course_code}), title, and total
+                      amount ({formatNaira(fees.total_amount)}). I understand all payments are final
+                      and non-refundable.
+                    </span>
+                  </label>
+                </div>
 
-          <Button variant="primary" fullWidth loading={loading} onClick={handleInitiate}>
-            Pay with Paystack · {formatNaira(material.price)}
-          </Button>
+                <p className="flex items-center gap-2 text-[13px] text-[#5B6660]">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#0F5132]" aria-hidden="true" />
+                  Secured by Paystack{IS_PAYSTACK_TEST_MODE ? ' (Test Mode)' : ''}. Amounts are
+                  verified on the server and no card details are stored on this portal.
+                </p>
+
+                <Button
+                  variant="primary"
+                  fullWidth
+                  loading={loading}
+                  disabled={!acceptedNoRefund}
+                  onClick={handleInitiate}
+                >
+                  Pay with Paystack · {formatNaira(fees.total_amount)}
+                </Button>
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -871,9 +936,33 @@ export function CheckoutPage({
               <span className="shrink-0 text-[#5B6660]">Item</span>
               <span className="font-semibold text-[#17211C] sm:text-right break-words">{tx.material_title}</span>
             </div>
+            {typeof tx.material_amount === 'number' && (
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <span className="text-[#5B6660]">Material price</span>
+                <span className="font-medium text-[#17211C] tabular-nums">
+                  {formatNaira(tx.material_amount)}
+                </span>
+              </div>
+            )}
+            {typeof tx.platform_fee === 'number' && tx.platform_fee > 0 && (
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <span className="text-[#5B6660]">Platform fee</span>
+                <span className="font-medium text-[#17211C] tabular-nums">
+                  {formatNaira(tx.platform_fee)}
+                </span>
+              </div>
+            )}
+            {typeof tx.transaction_fee === 'number' && tx.transaction_fee > 0 && (
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <span className="text-[#5B6660]">Transaction fee</span>
+                <span className="font-medium text-[#17211C] tabular-nums">
+                  {formatNaira(tx.transaction_fee)}
+                </span>
+              </div>
+            )}
             <div className="flex flex-col gap-0.5 py-3 sm:flex-row sm:justify-between sm:gap-4">
-              <span className="shrink-0 text-[#5B6660]">Amount</span>
-              <span className="font-semibold text-[#17211C] tabular-nums">
+              <span className="shrink-0 font-semibold text-[#17211C]">Total amount</span>
+              <span className="font-bold text-[#0F5132] tabular-nums">
                 {formatNaira(tx.amount)}
               </span>
             </div>

@@ -965,7 +965,12 @@ export function LecturerMaterialsPage({
                   </h2>
                 </div>
                 <p className="text-[13px] text-[#5B6660]">
-                  {mat.department_name} · {mat.level} · {formatNaira(mat.price)}
+                  {mat.assignments && mat.assignments.length > 0
+                    ? mat.assignments
+                        .map((a) => `${a.department_code || a.department_name} (${a.levels.join(', ')})`)
+                        .join(' · ')
+                    : `${mat.department_name} · ${mat.level}`}{' '}
+                  · {formatNaira(mat.price)}
                 </p>
 
                 <div className="flex items-center justify-between border-y border-[#DCE3DE] py-3 text-[13px]">
@@ -1119,7 +1124,12 @@ export function LecturerMaterialAccountingPage({
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-[13px] font-semibold text-[#0F5132] tabular-nums">
-                {material.course_code} · {material.type} · {material.department_name} ({material.level})
+                {material.course_code} · {material.type} ·{' '}
+                {material.assignments && material.assignments.length > 0
+                  ? material.assignments
+                      .map((a) => `${a.department_name} (${a.levels.join(', ')})`)
+                      .join(' · ')
+                  : `${material.department_name} (${material.level})`}
               </p>
               <h1 className="text-[24px] font-bold text-[#17211C]">{material.title}</h1>
             </div>

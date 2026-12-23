@@ -904,6 +904,7 @@ export function AdminSettingsPage({
   onSuccessToast: (msg: string) => void;
 }) {
   const [charge, setCharge] = useState('0');
+  const [platformFee, setPlatformFee] = useState('500');
   const [departments, setDepartments] = useState<AdminDepartment[]>([]);
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [newDeptName, setNewDeptName] = useState('');
@@ -921,12 +922,15 @@ export function AdminSettingsPage({
     setError('');
     try {
       const [settingsRes, deptRes] = await Promise.all([
-        apiRequest<{ platform_charge_percent: number; audit_logs: AuditLogRecord[] }>(
-          '/admin/settings'
-        ),
+        apiRequest<{
+          platform_charge_percent: number;
+          platform_fee_naira?: number;
+          audit_logs: AuditLogRecord[];
+        }>('/admin/settings'),
         apiRequest<{ departments: AdminDepartment[] }>('/admin/departments'),
       ]);
       setCharge(String(settingsRes.platform_charge_percent));
+      setPlatformFee(String(settingsRes.platform_fee_naira ?? 500));
       setLogs(settingsRes.audit_logs);
       setDepartments(deptRes.departments);
     } catch (err) {
@@ -947,7 +951,10 @@ export function AdminSettingsPage({
     try {
       const res = await apiRequest<{ message: string }>('/admin/settings', {
         method: 'PUT',
-        body: JSON.stringify({ platform_charge_percent: Number(charge) }),
+        body: JSON.stringify({
+          platform_fee_naira: Number(platformFee),
+          platform_charge_percent: Number(charge),
+        }),
       });
       onSuccessToast(res.message);
       load();
@@ -1021,25 +1028,33 @@ export function AdminSettingsPage({
 
       {error && <ErrorBanner message={error} onRetry={load} />}
 
-      {/* Platform Charge */}
+      {/* Checkout Platform Fee & Lecturer Charge */}
       <form
         onSubmit={handleSaveCharge}
-        className="flex flex-col gap-4 rounded-[12px] border border-[#DCE3DE] bg-white p-5 sm:flex-row sm:items-end"
+        className="grid grid-cols-1 gap-4 rounded-[12px] border border-[#DCE3DE] bg-white p-5 sm:grid-cols-3 sm:items-end"
       >
-        <div className="flex-1 max-w-xs">
-          <InputField
-            label="Platform charge (%)"
-            type="number"
-            min="0"
-            max="50"
-            step="0.5"
-            value={charge}
-            onChange={(e) => setCharge(e.target.value)}
-            hint="Applies to new student sales only. Past sales stay unchanged."
-          />
-        </div>
+        <InputField
+          label="Checkout platform fee (₦)"
+          type="number"
+          min="0"
+          max="10000"
+          step="50"
+          value={platformFee}
+          onChange={(e) => setPlatformFee(e.target.value)}
+          hint="Added at student checkout with Paystack fee."
+        />
+        <InputField
+          label="Lecturer deduction (%)"
+          type="number"
+          min="0"
+          max="50"
+          step="0.5"
+          value={charge}
+          onChange={(e) => setCharge(e.target.value)}
+          hint="Optional % taken from material price."
+        />
         <Button type="submit" variant="primary" loading={savingCharge}>
-          Save percentage
+          Save fee settings
         </Button>
       </form>
 

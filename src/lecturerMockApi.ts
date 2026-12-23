@@ -13,6 +13,7 @@ import type {
 } from './lecturerTypes';
 import type { MaterialType, StudentLevel } from './types';
 
+import type { MaterialAssignment } from './types';
 import { getPlatformChargePercent, notifyAdminOfWithdrawal } from './adminMockApi';
 
 const LECT_STORAGE_KEY = 'mapoly_lecturer_store_v1';
@@ -87,6 +88,7 @@ interface MockLecturerMaterialMeta {
   type: MaterialType;
   department_name: string;
   level: StudentLevel;
+  assignments?: MaterialAssignment[];
   price: number;
   active: boolean;
 }
@@ -410,6 +412,7 @@ function syncStudentPurchases(state: LecturerStoreState): void {
         student_id: number;
         material_id: number;
         amount: number;
+        material_amount?: number;
         reference: string;
         status: string;
         paid_at: string | null;
@@ -428,8 +431,12 @@ function syncStudentPurchases(state: LecturerStoreState): void {
       if (state.earnings.some((e) => e.transaction_id === uniqueTxKey)) continue;
 
       const buyer = students.find((s) => s.id === tx.student_id);
+      const grossMaterialAmount =
+        typeof tx.material_amount === 'number' && tx.material_amount > 0
+          ? tx.material_amount
+          : tx.amount;
       const liveChargePct = getPlatformChargePercent();
-      const charge = Math.round((tx.amount * liveChargePct) / 100);
+      const charge = Math.round((grossMaterialAmount * liveChargePct) / 100);
       state.earnings.push({
         id: state.nextEarningId++,
         lecturer_id: mat.lecturer_id,
@@ -438,9 +445,9 @@ function syncStudentPurchases(state: LecturerStoreState): void {
         reference: tx.reference,
         student_name: buyer?.full_name || 'Student Buyer',
         student_matric: buyer?.matric_no || '—',
-        gross: tx.amount,
+        gross: grossMaterialAmount,
         charge,
-        net: tx.amount - charge,
+        net: grossMaterialAmount - charge,
         created_at: tx.paid_at || tx.created_at,
       });
       changed = true;
@@ -901,6 +908,7 @@ export async function lecturerMockRequest<T>(path: string, options: RequestInit 
           type: m.type,
           department_name: m.department_name,
           level: m.level,
+          assignments: m.assignments,
           price: m.price,
           copies_sold: sales.length,
           total_sales: sales.reduce((sum, e) => sum + e.gross, 0),
@@ -943,6 +951,7 @@ export async function lecturerMockRequest<T>(path: string, options: RequestInit 
       type: mat.type,
       department_name: mat.department_name,
       level: mat.level,
+      assignments: mat.assignments,
       price: mat.price,
       active: mat.active,
       copies_sold: sales.length,

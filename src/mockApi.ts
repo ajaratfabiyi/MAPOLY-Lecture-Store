@@ -11,6 +11,7 @@ import type {
   TransactionStatus,
 } from './types';
 import { generateReceiptBlob, generateWatermarkedMaterialBlob } from './mockPdf';
+import { calculateCheckoutFees } from './fees';
 
 const STORAGE_KEY = 'mapoly_dummy_store_v2';
 
@@ -35,11 +36,36 @@ interface MockMaterial extends Omit<MaterialItem, 'owned' | 'downloads_left'> {
   department_id: number;
 }
 
+function materialMatchesStudent(
+  mat: MockMaterial,
+  departmentId: number,
+  level: StudentLevel
+): boolean {
+  if (Array.isArray(mat.assignments) && mat.assignments.length > 0) {
+    return mat.assignments.some(
+      (a) => a.department_id === departmentId && a.levels.includes(level)
+    );
+  }
+  return mat.department_id === departmentId && mat.level === level;
+}
+
+function formatMaterialCohorts(mat: MockMaterial): string {
+  if (Array.isArray(mat.assignments) && mat.assignments.length > 0) {
+    return mat.assignments
+      .map((a) => `${a.department_name} (${a.levels.join(', ')})`)
+      .join('; ');
+  }
+  return `${mat.department_name} (${mat.level})`;
+}
+
 interface MockTransaction {
   id: number;
   student_id: number;
   material_id: number;
   amount: number;
+  material_amount?: number;
+  platform_fee?: number;
+  transaction_fee?: number;
   reference: string;
   receipt_no: string | null;
   status: TransactionStatus;
@@ -854,7 +880,7 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
     const student = requireMockStudent(state);
     const myPurchases = state.purchases.filter((p) => p.student_id === student.id);
     const deptLevelMats = state.materials.filter(
-      (m) => m.active !== false && m.department_id === student.department_id && m.level === student.level
+      (m) => m.active !== false && materialMatchesStudent(m, student.department_id, student.level)
     );
 
     const newest: MaterialItem[] = [...deptLevelMats]
@@ -904,10 +930,7 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
 
     const list = state.materials
       .filter(
-        (m) =>
-          m.active !== false &&
-          m.department_id === student.department_id &&
-          m.level === student.level
+        (m) => m.active !== false && materialMatchesStudent(m, student.department_id, student.level)
       )
       .filter((m) => (type === 'All' ? true : m.type === type))
       .filter((m) =>
@@ -942,10 +965,10 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
     const p = state.purchases.find(
       (item) => item.student_id === student.id && item.material_id === mat.id
     );
-    const allowed = p || (mat.department_id === student.department_id && mat.level === student.level);
+    const allowed = p || materialMatchesStudent(mat, student.department_id, student.level);
     if (!allowed) {
       throw makeError(
-        `Access denied. This material is only available to ${mat.department_name} (${mat.level}) students.`,
+        `Access denied. This material is only available to ${formatMaterialCohorts(mat)} students.`,
         403
       );
     }
@@ -970,7 +993,7 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
     if (mat.active === false) {
       throw makeError('This material is no longer available for purchase.', 403);
     }
-    if (mat.department_id !== student.department_id || mat.level !== student.level) {
+    if (!materialMatchesStudent(mat, student.department_id, student.level)) {
       throw makeError(
         `You can only purchase materials assigned to ${student.department_name} (${student.level}).`,
         403
@@ -979,11 +1002,15 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
     if (state.purchases.some((p) => p.student_id === student.id && p.material_id === mat.id)) {
       throw makeError('You already own this material.', 409);
     }
+    const fees = calculateCheckoutFees(mat.price);
     const tx: MockTransaction = {
       id: state.nextTxId++,
       student_id: student.id,
       material_id: mat.id,
-      amount: mat.price,
+      amount: fees.total_amount,
+      material_amount: fees.material_amount,
+      platform_fee: fees.platform_fee,
+      transaction_fee: fees.transaction_fee,
       reference: makeReference(),
       receipt_no: null,
       status: 'pending',
@@ -1029,6 +1056,9 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
           id: tx.id,
           reference: tx.reference,
           amount: tx.amount,
+          material_amount: tx.material_amount,
+          platform_fee: tx.platform_fee,
+          transaction_fee: tx.transaction_fee,
           status: 'pending',
           receipt_no: null,
           gateway_channel: channel,
@@ -1042,6 +1072,9 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
         id: tx.id,
         reference: tx.reference,
         amount: tx.amount,
+        material_amount: tx.material_amount,
+        platform_fee: tx.platform_fee,
+        transaction_fee: tx.transaction_fee,
         status: tx.status,
         receipt_no: tx.receipt_no,
         gateway_channel: tx.gateway_channel,
@@ -1131,6 +1164,9 @@ export async function mockRequest<T>(path: string, options: RequestInit = {}): P
       receipt_no: tx.receipt_no || makeReceiptNo(tx.id),
       reference: tx.reference,
       amount: tx.amount,
+      material_amount: tx.material_amount,
+      platform_fee: tx.platform_fee,
+      transaction_fee: tx.transaction_fee,
       status: tx.status,
       gateway_channel: tx.gateway_channel,
       created_at: tx.created_at,
